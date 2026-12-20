@@ -87,3 +87,40 @@ lib/
 - `partner-work`: Developer 2 contributions
 
 Each contributor works on their assigned branch under their own verified GitHub identity and merges reviewed work into `main` via Pull Requests.
+
+## Partner-Developer Modules
+
+Shujaat's modules are implemented under:
+
+- `lib/screens/assignments/`
+- `lib/screens/examinations/`
+- `lib/screens/gpa/`
+- `lib/services/assignment_service.dart`
+- `lib/services/examination_service.dart`
+- `lib/services/gpa_service.dart`
+
+### Assignments
+
+Assignments are stored in the existing `assignments` SQLite table. Each assignment belongs to a course and supports create, edit, delete, pending/completed filtering, and completion-status updates.
+
+### Examinations
+
+Examinations are stored in the existing `examinations` SQLite table. They support course association, exam dates, maximum marks, optional obtained marks, upcoming/history views, and validation of obtained marks.
+
+### GPA and CGPA
+
+The GPA service uses credit-hour weighted grade points:
+
+`GPA = sum(grade points × credit hours) / sum(credit hours)`
+
+CGPA uses total saved semester quality points divided by total semester credit hours:
+
+`CGPA = sum(semester quality points) / sum(semester credit hours)`
+
+The default 4.0 scale is in `AppConstants.defaultGradePoints`. It can be replaced or persisted by `GpaService.saveGradeScale()` and loaded with `GpaService.loadGradeScale()`.
+
+Run module tests with:
+
+```bash
+flutter test test/partner_modules_test.dart
+```
