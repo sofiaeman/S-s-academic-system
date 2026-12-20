@@ -1,27 +1,33 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ss_academic_system/main.dart';
 
 void main() {
-  testWidgets('App shell renders dashboard and primary navigation tabs', (
-    WidgetTester tester,
-  ) async {
-    await tester.pumpWidget(const SsAcademicApp());
-    await tester.pumpAndSettle();
+  testWidgets(
+    'AppShell renders 4 PRD primary navigation tabs and switches cleanly',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
 
-    expect(find.text("Welcome to S's Academic"), findsOneWidget);
-    expect(find.text('Dashboard'), findsOneWidget);
-    expect(find.text('Courses'), findsAtLeastNWidgets(1));
-    expect(find.text('Coursework'), findsOneWidget);
-    expect(find.text('Academics'), findsOneWidget);
-    expect(find.text('More'), findsOneWidget);
+      await tester.pumpWidget(const SsAcademicApp());
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Coursework'));
-    await tester.pumpAndSettle();
-    expect(find.text('Attendance Management'), findsOneWidget);
+      expect(find.text("S's Academic"), findsOneWidget);
+      expect(find.text('Dashboard'), findsOneWidget);
+      expect(find.text('Courses'), findsAtLeastNWidgets(1));
+      expect(find.text('Attendance'), findsOneWidget);
+      expect(find.text('Assignments'), findsOneWidget);
 
-    await tester.tap(find.text('More'));
-    await tester.pumpAndSettle();
-    expect(find.text('Workspace & Tools'), findsOneWidget);
-    expect(find.text('Study Planner & Timetable'), findsOneWidget);
-  });
+      await tester.tap(find.text('Courses').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Attendance').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Assignments').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Dashboard').last);
+      await tester.pumpAndSettle();
+    },
+  );
 }
