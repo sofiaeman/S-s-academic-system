@@ -7,6 +7,8 @@ import '../../models/assignment.dart';
 import '../../models/course.dart';
 import '../../services/assignment_service.dart';
 import '../../services/course_service.dart';
+import '../examinations/examinations_screen.dart';
+import '../gpa/gpa_screen.dart';
 
 enum _AssignmentFilter { all, pending, completed }
 
@@ -162,7 +164,25 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Assignments')),
+      appBar: AppBar(
+        title: const Text('Assignments'),
+        actions: [
+          IconButton(
+            tooltip: 'Examinations',
+            icon: const Icon(Icons.quiz_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ExaminationsScreen()),
+            ),
+          ),
+          IconButton(
+            tooltip: 'GPA and CGPA',
+            icon: const Icon(Icons.calculate_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const GpaScreen()),
+            ),
+          ),
+        ],
+      ),
       body: _buildBody(),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openForm(),
@@ -251,14 +271,22 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
           if (items.isEmpty)
             AppCard(
               padding: const EdgeInsets.all(24),
-              child: Center(
-                child: Text(
-                  _assignments.isEmpty
-                      ? 'No assignments added yet. Tap "New Assignment" to track your deadlines.'
-                      : 'No assignments match the selected filter.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                  textAlign: TextAlign.center,
-                ),
+              child: Column(
+                children: [
+                  Text(
+                    _assignments.isEmpty
+                        ? 'No assignments added yet. Tap "New Assignment" to track your deadlines.'
+                        : 'No assignments match the selected filter.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _openForm(),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Add Assignment'),
+                  ),
+                ],
               ),
             )
           else

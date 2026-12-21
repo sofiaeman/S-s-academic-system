@@ -1,8 +1,10 @@
+import 'package:sqflite/sqflite.dart';
+
 import '../core/database/database_helper.dart';
 import '../core/database/database_schema.dart';
 import '../models/assignment.dart';
 
-/// Handles SQLite CRUD and completion status updates for assignments.
+/// Handles SQLite CRUD, filtering and completion status updates for assignments.
 class AssignmentService {
   AssignmentService({DatabaseHelper? dbHelper})
     : _dbHelper = dbHelper ?? DatabaseHelper.instance;
@@ -24,6 +26,12 @@ class AssignmentService {
     }
   }
 
+  Future<List<Assignment>> getPendingAssignments() async =>
+      (await getAllAssignments()).where((item) => !item.isCompleted).toList();
+
+  Future<List<Assignment>> getCompletedAssignments() async =>
+      (await getAllAssignments()).where((item) => item.isCompleted).toList();
+
   Future<Assignment> addAssignment({
     required int courseId,
     required String title,
@@ -32,12 +40,26 @@ class AssignmentService {
   }) async {
     final trimmedTitle = title.trim();
     final trimmedDesc = description.trim();
+    if (courseId <= 0) {
+      throw AppDatabaseException('Please select a course.');
+    }
     if (trimmedTitle.isEmpty) {
       throw AppDatabaseException('Assignment title is required.');
     }
 
     try {
       final db = await _dbHelper.database;
+      final course = await db.query(
+        DatabaseSchema.tableCourses,
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [courseId],
+        limit: 1,
+      );
+      if (course.isEmpty) {
+        throw AppDatabaseException('The selected course no longer exists.');
+      }
+
       final assignment = Assignment(
         courseId: courseId,
         title: trimmedTitle,
@@ -50,8 +72,20 @@ class AssignmentService {
         DatabaseSchema.tableAssignments,
         assignment.toMap(),
       );
-      return assignment.copyWith(id: id);
+      final rows = await db.rawQuery(
+        '''
+        SELECT a.*, c.name AS course_name, c.code AS course_code
+        FROM ${DatabaseSchema.tableAssignments} a
+        INNER JOIN ${DatabaseSchema.tableCourses} c ON c.id = a.course_id
+        WHERE a.id = ?
+      ''',
+        [id],
+      );
+      return Assignment.fromMap(rows.first);
+    } on DatabaseException catch (e) {
+      throw AppDatabaseException('Failed to add assignment.', e);
     } catch (e) {
+      if (e is AppDatabaseException) rethrow;
       throw AppDatabaseException('Failed to add assignment.', e);
     }
   }
@@ -108,6 +142,18 @@ class AssignmentService {
       if (e is AppDatabaseException) rethrow;
       throw AppDatabaseException('Failed to update assignment status.', e);
     }
+  }
+
+  /// Convenience wrapper that also returns the updated in-memory record.
+  Future<Assignment> setCompleted({
+    required Assignment assignment,
+    required bool isCompleted,
+  }) async {
+    if (assignment.id == null) {
+      throw AppDatabaseException('Cannot update an unsaved assignment.');
+    }
+    await toggleCompletion(assignment.id!, isCompleted);
+    return assignment.copyWith(isCompleted: isCompleted);
   }
 
   Future<void> deleteAssignment(int assignmentId) async {

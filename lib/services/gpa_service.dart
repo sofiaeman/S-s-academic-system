@@ -1,44 +1,91 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../core/constants/app_constants.dart';
 import '../core/database/database_helper.dart';
 import '../core/database/database_schema.dart';
 import '../models/semester_result.dart';
 
-/// Handles GPA/CGPA calculations and SQLite persistence of semester results.
+/// Handles GPA/CGPA calculations, grade-scale persistence and SQLite
+/// persistence of semester results.
 class GpaService {
-  GpaService({DatabaseHelper? dbHelper})
-    : _dbHelper = dbHelper ?? DatabaseHelper.instance;
+  GpaService({DatabaseHelper? dbHelper, Map<String, double>? gradeScale})
+    : _dbHelper = dbHelper ?? DatabaseHelper.instance,
+      gradeScale = Map.unmodifiable(
+        gradeScale ?? AppConstants.defaultGradePoints,
+      );
 
   final DatabaseHelper _dbHelper;
+  final Map<String, double> gradeScale;
 
   /// Pure formula: `Sum(Credit Hours * Grade Points) / Sum(Credit Hours)`.
   static double calculateSemesterGpa(Iterable<CourseGradeEntry> entries) {
-    var totalCredits = 0.0;
-    var totalQualityPoints = 0.0;
-
+    var credits = 0.0;
+    var qualityPoints = 0.0;
     for (final entry in entries) {
-      if (entry.creditHours <= 0) continue;
-      totalCredits += entry.creditHours;
-      totalQualityPoints += entry.qualityPoints;
+      if (entry.creditHours <= 0) {
+        throw ArgumentError('Credit hours must be greater than zero.');
+      }
+      if (entry.gradePoint < 0) {
+        throw ArgumentError('Grade points cannot be negative.');
+      }
+      credits += entry.creditHours;
+      qualityPoints += entry.qualityPoints;
     }
-
-    if (totalCredits <= 0) return 0.0;
-    return totalQualityPoints / totalCredits;
+    if (credits == 0) return 0;
+    return qualityPoints / credits;
   }
 
   /// Pure formula: `Sum(Semester Quality Points) / Sum(Semester Credit Hours)`.
   static double calculateCumulativeCgpa(Iterable<SemesterResult> semesters) {
-    var totalCredits = 0.0;
-    var totalQualityPoints = 0.0;
-
-    for (final sem in semesters) {
-      if (sem.creditHours <= 0) continue;
-      totalCredits += sem.creditHours;
-      totalQualityPoints += sem.qualityPoints;
+    var credits = 0.0;
+    var qualityPoints = 0.0;
+    for (final semester in semesters) {
+      if (semester.creditHours <= 0) {
+        throw ArgumentError('Semester credit hours must be greater than zero.');
+      }
+      if (semester.qualityPoints < 0) {
+        throw ArgumentError('Semester quality points cannot be negative.');
+      }
+      credits += semester.creditHours;
+      qualityPoints += semester.qualityPoints;
     }
+    if (credits == 0) return 0;
+    return qualityPoints / credits;
+  }
 
-    if (totalCredits <= 0) return 0.0;
-    return totalQualityPoints / totalCredits;
+  Future<Map<String, double>> loadGradeScale() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(AppConstants.prefGradeScale);
+    if (raw == null || raw.isEmpty) return gradeScale;
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final scale = <String, double>{};
+      decoded.forEach((key, value) {
+        final point = (value as num).toDouble();
+        if (key.trim().isNotEmpty && point >= 0) {
+          scale[key.trim().toUpperCase()] = point;
+        }
+      });
+      return scale.isEmpty ? gradeScale : Map.unmodifiable(scale);
+    } catch (_) {
+      return gradeScale;
+    }
+  }
+
+  Future<void> saveGradeScale(Map<String, double> scale) async {
+    if (scale.isEmpty) {
+      throw AppDatabaseException('Grade scale cannot be empty.');
+    }
+    for (final entry in scale.entries) {
+      if (entry.key.trim().isEmpty || entry.value < 0) {
+        throw AppDatabaseException('Grade scale contains invalid values.');
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConstants.prefGradeScale, jsonEncode(scale));
   }
 
   Future<List<SemesterResult>> getSemesterResults() async {

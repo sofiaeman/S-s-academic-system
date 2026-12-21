@@ -1,8 +1,10 @@
+import 'package:sqflite/sqflite.dart';
+
 import '../core/database/database_helper.dart';
 import '../core/database/database_schema.dart';
 import '../models/examination.dart';
 
-/// Handles SQLite CRUD and mark validation for examinations.
+/// Handles SQLite CRUD, scheduling filters and mark validation for examinations.
 class ExaminationService {
   ExaminationService({DatabaseHelper? dbHelper})
     : _dbHelper = dbHelper ?? DatabaseHelper.instance;
@@ -24,6 +26,12 @@ class ExaminationService {
     }
   }
 
+  Future<List<Examination>> getUpcomingExaminations() async =>
+      (await getAllExaminations()).where((item) => item.isUpcoming()).toList();
+
+  Future<List<Examination>> getExaminationHistory() async =>
+      (await getAllExaminations()).where((item) => !item.isUpcoming()).toList();
+
   Future<Examination> addExamination({
     required int courseId,
     required String title,
@@ -33,6 +41,7 @@ class ExaminationService {
   }) async {
     final trimmedTitle = title.trim();
     _validateExam(
+      courseId: courseId,
       title: trimmedTitle,
       maxMarks: maxMarks,
       obtainedMarks: obtainedMarks,
@@ -40,6 +49,17 @@ class ExaminationService {
 
     try {
       final db = await _dbHelper.database;
+      final course = await db.query(
+        DatabaseSchema.tableCourses,
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [courseId],
+        limit: 1,
+      );
+      if (course.isEmpty) {
+        throw AppDatabaseException('The selected course no longer exists.');
+      }
+
       final exam = Examination(
         courseId: courseId,
         title: trimmedTitle,
@@ -53,7 +73,10 @@ class ExaminationService {
         exam.toMap(),
       );
       return exam.copyWith(id: id);
+    } on DatabaseException catch (e) {
+      throw AppDatabaseException('Failed to add examination.', e);
     } catch (e) {
+      if (e is AppDatabaseException) rethrow;
       throw AppDatabaseException('Failed to add examination.', e);
     }
   }
@@ -64,6 +87,7 @@ class ExaminationService {
     }
     final trimmedTitle = existing.title.trim();
     _validateExam(
+      courseId: existing.courseId,
       title: trimmedTitle,
       maxMarks: existing.maxMarks,
       obtainedMarks: existing.obtainedMarks,
@@ -113,10 +137,14 @@ class ExaminationService {
   }
 
   void _validateExam({
+    required int courseId,
     required String title,
     required double maxMarks,
     double? obtainedMarks,
   }) {
+    if (courseId <= 0) {
+      throw AppDatabaseException('Please select a course.');
+    }
     if (title.isEmpty) {
       throw AppDatabaseException('Examination title is required.');
     }
