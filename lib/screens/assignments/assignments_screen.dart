@@ -177,9 +177,9 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
           IconButton(
             tooltip: 'GPA and CGPA',
             icon: const Icon(Icons.calculate_outlined),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const GpaScreen()),
-            ),
+            onPressed: () =>
+                Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => const GpaScreen())),
           ),
         ],
       ),
