@@ -4,6 +4,7 @@ import '../core/database/database_helper.dart';
 import '../core/database/database_schema.dart';
 import '../models/examination.dart';
 
+/// Handles SQLite CRUD, scheduling filters and mark validation for examinations.
 class ExaminationService {
   ExaminationService({DatabaseHelper? dbHelper})
     : _dbHelper = dbHelper ?? DatabaseHelper.instance;
@@ -17,7 +18,7 @@ class ExaminationService {
         SELECT e.*, c.name AS course_name, c.code AS course_code
         FROM ${DatabaseSchema.tableExaminations} e
         INNER JOIN ${DatabaseSchema.tableCourses} c ON c.id = e.course_id
-        ORDER BY e.exam_date ASC
+        ORDER BY e.exam_date ASC, e.id DESC
       ''');
       return rows.map(Examination.fromMap).toList();
     } catch (e) {
@@ -38,9 +39,10 @@ class ExaminationService {
     required double maxMarks,
     double? obtainedMarks,
   }) async {
-    _validateInput(
+    final trimmedTitle = title.trim();
+    _validateExam(
       courseId: courseId,
-      title: title,
+      title: trimmedTitle,
       maxMarks: maxMarks,
       obtainedMarks: obtainedMarks,
     );
@@ -58,9 +60,9 @@ class ExaminationService {
         throw AppDatabaseException('The selected course no longer exists.');
       }
 
-      final examination = Examination(
+      final exam = Examination(
         courseId: courseId,
-        title: title.trim(),
+        title: trimmedTitle,
         examDate: DateTime(examDate.year, examDate.month, examDate.day),
         maxMarks: maxMarks,
         obtainedMarks: obtainedMarks,
@@ -68,18 +70,9 @@ class ExaminationService {
       );
       final id = await db.insert(
         DatabaseSchema.tableExaminations,
-        examination.toMap(),
+        exam.toMap(),
       );
-      final rows = await db.rawQuery(
-        '''
-        SELECT e.*, c.name AS course_name, c.code AS course_code
-        FROM ${DatabaseSchema.tableExaminations} e
-        INNER JOIN ${DatabaseSchema.tableCourses} c ON c.id = e.course_id
-        WHERE e.id = ?
-      ''',
-        [id],
-      );
-      return Examination.fromMap(rows.first);
+      return exam.copyWith(id: id);
     } on DatabaseException catch (e) {
       throw AppDatabaseException('Failed to add examination.', e);
     } catch (e) {
@@ -92,23 +85,24 @@ class ExaminationService {
     if (existing.id == null) {
       throw AppDatabaseException('Cannot update an unsaved examination.');
     }
-    _validateInput(
+    final trimmedTitle = existing.title.trim();
+    _validateExam(
       courseId: existing.courseId,
-      title: existing.title,
+      title: trimmedTitle,
       maxMarks: existing.maxMarks,
       obtainedMarks: existing.obtainedMarks,
     );
 
-    final updated = existing.copyWith(
-      title: existing.title.trim(),
-      examDate: DateTime(
-        existing.examDate.year,
-        existing.examDate.month,
-        existing.examDate.day,
-      ),
-    );
     try {
       final db = await _dbHelper.database;
+      final updated = existing.copyWith(
+        title: trimmedTitle,
+        examDate: DateTime(
+          existing.examDate.year,
+          existing.examDate.month,
+          existing.examDate.day,
+        ),
+      );
       final count = await db.update(
         DatabaseSchema.tableExaminations,
         updated.toMap(),
@@ -116,7 +110,7 @@ class ExaminationService {
         whereArgs: [updated.id],
       );
       if (count == 0) {
-        throw AppDatabaseException('Examination record was not found.');
+        throw AppDatabaseException('Examination record not found.');
       }
       return updated;
     } catch (e) {
@@ -125,16 +119,16 @@ class ExaminationService {
     }
   }
 
-  Future<void> deleteExamination(int examinationId) async {
+  Future<void> deleteExamination(int examId) async {
     try {
       final db = await _dbHelper.database;
       final count = await db.delete(
         DatabaseSchema.tableExaminations,
         where: 'id = ?',
-        whereArgs: [examinationId],
+        whereArgs: [examId],
       );
       if (count == 0) {
-        throw AppDatabaseException('Examination record was not found.');
+        throw AppDatabaseException('Examination record not found.');
       }
     } catch (e) {
       if (e is AppDatabaseException) rethrow;
@@ -142,26 +136,30 @@ class ExaminationService {
     }
   }
 
-  void _validateInput({
+  void _validateExam({
     required int courseId,
     required String title,
     required double maxMarks,
-    required double? obtainedMarks,
+    double? obtainedMarks,
   }) {
     if (courseId <= 0) {
       throw AppDatabaseException('Please select a course.');
     }
-    if (title.trim().isEmpty) {
-      throw AppDatabaseException('Examination name is required.');
+    if (title.isEmpty) {
+      throw AppDatabaseException('Examination title is required.');
     }
     if (maxMarks <= 0) {
-      throw AppDatabaseException('Maximum marks must be greater than zero.');
+      throw AppDatabaseException('Maximum marks must be greater than 0.');
     }
-    if (obtainedMarks != null &&
-        (obtainedMarks < 0 || obtainedMarks > maxMarks)) {
-      throw AppDatabaseException(
-        'Obtained marks must be between 0 and $maxMarks.',
-      );
+    if (obtainedMarks != null) {
+      if (obtainedMarks < 0) {
+        throw AppDatabaseException('Obtained marks cannot be negative.');
+      }
+      if (obtainedMarks > maxMarks) {
+        throw AppDatabaseException(
+          'Obtained marks ($obtainedMarks) cannot exceed maximum marks ($maxMarks).',
+        );
+      }
     }
   }
 }

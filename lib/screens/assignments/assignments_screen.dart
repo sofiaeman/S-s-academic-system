@@ -10,6 +10,9 @@ import '../../services/course_service.dart';
 import '../examinations/examinations_screen.dart';
 import '../gpa/gpa_screen.dart';
 
+enum _AssignmentFilter { all, pending, completed }
+
+/// Assignment Management screen with status tracking, deadline alerts, and CRUD.
 class AssignmentsScreen extends StatefulWidget {
   const AssignmentsScreen({super.key, this.refreshSignal, this.onDataChanged});
 
@@ -23,43 +26,49 @@ class AssignmentsScreen extends StatefulWidget {
 class _AssignmentsScreenState extends State<AssignmentsScreen> {
   final _assignmentService = AssignmentService();
   final _courseService = CourseService();
+
   List<Assignment> _assignments = const [];
+  List<Course> _courses = const [];
+  _AssignmentFilter _filter = _AssignmentFilter.all;
   bool _isLoading = true;
   String? _error;
-  String _filter = 'All';
 
   @override
   void initState() {
     super.initState();
-    widget.refreshSignal?.addListener(_loadAssignments);
-    _loadAssignments();
+    widget.refreshSignal?.addListener(_loadData);
+    _loadData();
   }
 
   @override
   void didUpdateWidget(covariant AssignmentsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.refreshSignal != widget.refreshSignal) {
-      oldWidget.refreshSignal?.removeListener(_loadAssignments);
-      widget.refreshSignal?.addListener(_loadAssignments);
+      oldWidget.refreshSignal?.removeListener(_loadData);
+      widget.refreshSignal?.addListener(_loadData);
     }
   }
 
   @override
   void dispose() {
-    widget.refreshSignal?.removeListener(_loadAssignments);
+    widget.refreshSignal?.removeListener(_loadData);
     super.dispose();
   }
 
-  Future<void> _loadAssignments() async {
+  Future<void> _loadData() async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
-      final assignments = await _assignmentService.getAllAssignments();
+      final results = await Future.wait([
+        _assignmentService.getAllAssignments(),
+        _courseService.getAllCourses(),
+      ]);
       if (!mounted) return;
       setState(() {
-        _assignments = assignments;
+        _assignments = results[0] as List<Assignment>;
+        _courses = results[1] as List<Course>;
         _isLoading = false;
       });
     } catch (e) {
@@ -72,39 +81,50 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
   }
 
   List<Assignment> get _filteredAssignments {
-    if (_filter == 'Pending') {
-      return _assignments.where((item) => !item.isCompleted).toList();
+    switch (_filter) {
+      case _AssignmentFilter.all:
+        return _assignments;
+      case _AssignmentFilter.pending:
+        return _assignments.where((a) => !a.isCompleted).toList();
+      case _AssignmentFilter.completed:
+        return _assignments.where((a) => a.isCompleted).toList();
     }
-    if (_filter == 'Completed') {
-      return _assignments.where((item) => item.isCompleted).toList();
-    }
-    return _assignments;
   }
 
   Future<void> _openForm([Assignment? existing]) async {
+    if (_courses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please add a course before creating assignments.'),
+        ),
+      );
+      return;
+    }
+
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => _AssignmentFormSheet(
         assignmentService: _assignmentService,
-        courseService: _courseService,
-        existing: existing,
+        courses: _courses,
+        existingAssignment: existing,
       ),
     );
     if (saved == true) {
-      await _loadAssignments();
+      await _loadData();
       widget.onDataChanged?.call();
     }
   }
 
-  Future<void> _toggleCompleted(Assignment assignment) async {
+  Future<void> _toggleStatus(Assignment assignment) async {
+    if (assignment.id == null) return;
     try {
-      await _assignmentService.setCompleted(
-        assignment: assignment,
-        isCompleted: !assignment.isCompleted,
+      await _assignmentService.toggleCompletion(
+        assignment.id!,
+        !assignment.isCompleted,
       );
-      await _loadAssignments();
+      await _loadData();
       widget.onDataChanged?.call();
     } catch (e) {
       if (!mounted) return;
@@ -118,15 +138,17 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
   }
 
   Future<void> _deleteAssignment(Assignment assignment) async {
+    if (assignment.id == null) return;
     final confirmed = await showConfirmDialog(
       context: context,
       title: 'Delete Assignment',
       message: 'Delete "${assignment.title}"?',
     );
     if (!confirmed) return;
+
     try {
       await _assignmentService.deleteAssignment(assignment.id!);
-      await _loadAssignments();
+      await _loadData();
       widget.onDataChanged?.call();
     } catch (e) {
       if (!mounted) return;
@@ -141,8 +163,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final pending = _assignments.where((item) => !item.isCompleted).length;
-    final completed = _assignments.length - pending;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Assignments'),
@@ -163,149 +183,238 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? EmptyStateView(
-              icon: Icons.error_outline_rounded,
-              title: 'Unable to Load Assignments',
-              message: _error!,
-              actionLabel: 'Retry',
-              onAction: _loadAssignments,
-            )
-          : RefreshIndicator(
-              onRefresh: _loadAssignments,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: StatSummaryCard(
-                          title: 'Pending',
-                          value: '$pending',
-                          icon: Icons.pending_actions_rounded,
-                          accentColor: AppTheme.warningColor,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: StatSummaryCard(
-                          title: 'Completed',
-                          value: '$completed',
-                          icon: Icons.check_circle_outline_rounded,
-                          accentColor: AppTheme.successColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'All', label: Text('All')),
-                      ButtonSegment(value: 'Pending', label: Text('Pending')),
-                      ButtonSegment(
-                        value: 'Completed',
-                        label: Text('Completed'),
-                      ),
-                    ],
-                    selected: {_filter},
-                    onSelectionChanged: (values) =>
-                        setState(() => _filter = values.first),
-                  ),
-                  const SizedBox(height: 12),
-                  if (_filteredAssignments.isEmpty)
-                    EmptyStateView(
-                      icon: Icons.assignment_outlined,
-                      title: 'No $_filter Assignments',
-                      message:
-                          'Create an assignment or change the current filter.',
-                      actionLabel: 'Add Assignment',
-                      onAction: () => _openForm(),
-                    )
-                  else
-                    ..._filteredAssignments.map(_buildAssignmentCard),
-                ],
-              ),
-            ),
+      body: _buildBody(),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openForm(),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Assignment'),
+        label: const Text('New Assignment'),
       ),
     );
   }
 
-  Widget _buildAssignmentCard(Assignment assignment) {
-    final accent = assignment.isCompleted
-        ? AppTheme.successColor
-        : assignment.isOverdue()
-        ? AppTheme.dangerColor
-        : assignment.isDueSoon()
-        ? AppTheme.warningColor
-        : AppTheme.primaryColor;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: AppCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+  Widget _buildBody() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return EmptyStateView(
+        icon: Icons.error_outline_rounded,
+        title: 'Unable to Load Assignments',
+        message: _error!,
+        actionLabel: 'Retry',
+        onAction: _loadData,
+      );
+    }
+    if (_courses.isEmpty) {
+      return const EmptyStateView(
+        icon: Icons.assignment_outlined,
+        title: 'No Courses Available',
+        message: 'Add your courses first so you can attach assignments and submission deadlines to them.',
+      );
+    }
+
+    final pendingCount = _assignments.where((a) => !a.isCompleted).length;
+    final completedCount = _assignments.length - pendingCount;
+    final items = _filteredAssignments;
+
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: StatSummaryCard(
+                  title: 'Pending',
+                  value: '$pendingCount',
+                  icon: Icons.pending_actions_rounded,
+                  accentColor: AppTheme.warningColor,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: StatSummaryCard(
+                  title: 'Completed',
+                  value: '$completedCount',
+                  icon: Icons.task_alt_rounded,
+                  accentColor: AppTheme.successColor,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            children: [
+              ChoiceChip(
+                label: Text('All (${_assignments.length})'),
+                selected: _filter == _AssignmentFilter.all,
+                onSelected: (_) =>
+                    setState(() => _filter = _AssignmentFilter.all),
+              ),
+              ChoiceChip(
+                label: Text('Pending ($pendingCount)'),
+                selected: _filter == _AssignmentFilter.pending,
+                onSelected: (_) =>
+                    setState(() => _filter = _AssignmentFilter.pending),
+              ),
+              ChoiceChip(
+                label: Text('Completed ($completedCount)'),
+                selected: _filter == _AssignmentFilter.completed,
+                onSelected: (_) =>
+                    setState(() => _filter = _AssignmentFilter.completed),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (items.isEmpty)
+            AppCard(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  Text(
+                    _assignments.isEmpty
+                        ? 'No assignments added yet. Tap "New Assignment" to track your deadlines.'
+                        : 'No assignments match the selected filter.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _openForm(),
+                    icon: const Icon(Icons.add_rounded),
+                    label: const Text('Add Assignment'),
+                  ),
+                ],
+              ),
+            )
+          else
+            for (final assignment in items) ...[
+              _AssignmentCard(
+                assignment: assignment,
+                onToggle: () => _toggleStatus(assignment),
+                onEdit: () => _openForm(assignment),
+                onDelete: () => _deleteAssignment(assignment),
+              ),
+              const SizedBox(height: 10),
+            ],
+        ],
+      ),
+    );
+  }
+}
+
+class _AssignmentCard extends StatelessWidget {
+  const _AssignmentCard({
+    required this.assignment,
+    required this.onToggle,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Assignment assignment;
+  final VoidCallback onToggle;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final overdue = assignment.isOverdue();
+    final dueSoon = assignment.isDueSoon();
+
+    late final String statusLabel;
+    late final Color statusColor;
+    if (assignment.isCompleted) {
+      statusLabel = 'Completed';
+      statusColor = AppTheme.successColor;
+    } else if (overdue) {
+      statusLabel = 'Overdue';
+      statusColor = AppTheme.dangerColor;
+    } else if (dueSoon) {
+      statusLabel = 'Due Soon';
+      statusColor = AppTheme.warningColor;
+    } else {
+      statusLabel = 'Upcoming';
+      statusColor = AppTheme.infoColor;
+    }
+
+    return AppCard(
+      borderColor: overdue
+          ? AppTheme.dangerColor.withValues(alpha: 0.45)
+          : AppTheme.borderColor,
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Checkbox(value: assignment.isCompleted, onChanged: (_) => onToggle()),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    assignment.title,
-                    style: Theme.of(context).textTheme.titleMedium,
+                Text(
+                  assignment.title,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    decoration: assignment.isCompleted
+                        ? TextDecoration.lineThrough
+                        : null,
+                    color: assignment.isCompleted
+                        ? AppTheme.textSecondary
+                        : AppTheme.textPrimary,
                   ),
                 ),
-                PopupMenuButton<String>(
-                  onSelected: (value) {
-                    if (value == 'edit') {
-                      _openForm(assignment);
-                    }
-                    if (value == 'delete') {
-                      _deleteAssignment(assignment);
-                    }
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Edit')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                if (assignment.description.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    assignment.description,
+                    style: Theme.of(context).textTheme.bodySmall,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    StatusBadge(
+                      label: assignment.courseCode ?? 'Course',
+                      color: AppTheme.primaryColor,
+                    ),
+                    StatusBadge(label: statusLabel, color: statusColor),
+                    StatusBadge(
+                      label:
+                          'Due ${DateFormat.MMMd().format(assignment.dueDate)}',
+                      color: overdue
+                          ? AppTheme.dangerColor
+                          : AppTheme.textSecondary,
+                      icon: Icons.event_outlined,
+                    ),
                   ],
                 ),
               ],
             ),
-            Text(
-              '${assignment.courseCode ?? ''} ${assignment.courseName ?? ''}'
-                  .trim(),
-              style: const TextStyle(color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 8),
-            Text(assignment.description),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Icon(Icons.calendar_today_outlined, size: 16, color: accent),
-                const SizedBox(width: 6),
-                Text(
-                  'Due ${DateFormat('d MMM yyyy').format(assignment.dueDate)}',
-                  style: TextStyle(color: accent, fontWeight: FontWeight.w700),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (action) {
+              if (action == 'edit') {
+                onEdit();
+              } else if (action == 'delete') {
+                onDelete();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit')),
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  'Delete',
+                  style: TextStyle(color: AppTheme.dangerColor),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            FilledButton.tonalIcon(
-              onPressed: () => _toggleCompleted(assignment),
-              icon: Icon(
-                assignment.isCompleted
-                    ? Icons.undo_rounded
-                    : Icons.check_rounded,
               ),
-              label: Text(
-                assignment.isCompleted ? 'Mark Pending' : 'Mark Completed',
-              ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -314,13 +423,13 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
 class _AssignmentFormSheet extends StatefulWidget {
   const _AssignmentFormSheet({
     required this.assignmentService,
-    required this.courseService,
-    this.existing,
+    required this.courses,
+    this.existingAssignment,
   });
 
   final AssignmentService assignmentService;
-  final CourseService courseService;
-  final Assignment? existing;
+  final List<Course> courses;
+  final Assignment? existingAssignment;
 
   @override
   State<_AssignmentFormSheet> createState() => _AssignmentFormSheetState();
@@ -328,62 +437,60 @@ class _AssignmentFormSheet extends StatefulWidget {
 
 class _AssignmentFormSheetState extends State<_AssignmentFormSheet> {
   final _formKey = GlobalKey<FormState>();
-  final _titleController = TextEditingController();
-  final _descriptionController = TextEditingController();
-  List<Course> _courses = const [];
-  int? _courseId;
-  DateTime _dueDate = DateTime.now();
-  bool _isSaving = false;
+  late final TextEditingController _titleController;
+  late final TextEditingController _descController;
+  late int _selectedCourseId;
+  late DateTime _dueDate;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.existing != null) {
-      _titleController.text = widget.existing!.title;
-      _descriptionController.text = widget.existing!.description;
-      _courseId = widget.existing!.courseId;
-      _dueDate = widget.existing!.dueDate;
-    }
-    _loadCourses();
+    final existing = widget.existingAssignment;
+    _titleController = TextEditingController(text: existing?.title ?? '');
+    _descController = TextEditingController(text: existing?.description ?? '');
+    _selectedCourseId = existing?.courseId ?? widget.courses.first.id!;
+    _dueDate = existing?.dueDate ?? DateTime.now().add(const Duration(days: 3));
   }
 
   @override
   void dispose() {
     _titleController.dispose();
-    _descriptionController.dispose();
+    _descController.dispose();
     super.dispose();
   }
 
-  Future<void> _loadCourses() async {
-    try {
-      final courses = await widget.courseService.getAllCourses();
-      if (!mounted) return;
-      setState(() {
-        _courses = courses;
-        if (_courseId == null && courses.isNotEmpty) {
-          _courseId = courses.first.id;
-        }
-      });
-    } catch (_) {}
+  Future<void> _pickDueDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dueDate,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 3),
+    );
+    if (picked != null && mounted) {
+      setState(() => _dueDate = picked);
+    }
   }
 
-  Future<void> _save() async {
+  Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    setState(() => _isSaving = true);
+    setState(() => _isSubmitting = true);
+
     try {
-      if (widget.existing == null) {
+      if (widget.existingAssignment == null) {
         await widget.assignmentService.addAssignment(
-          courseId: _courseId!,
+          courseId: _selectedCourseId,
           title: _titleController.text,
-          description: _descriptionController.text,
+          description: _descController.text,
           dueDate: _dueDate,
         );
       } else {
         await widget.assignmentService.updateAssignment(
-          widget.existing!.copyWith(
-            courseId: _courseId!,
+          widget.existingAssignment!.copyWith(
+            courseId: _selectedCourseId,
             title: _titleController.text,
-            description: _descriptionController.text,
+            description: _descController.text,
             dueDate: _dueDate,
           ),
         );
@@ -392,100 +499,101 @@ class _AssignmentFormSheetState extends State<_AssignmentFormSheet> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString()),
           backgroundColor: AppTheme.dangerColor,
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isEditing = widget.existingAssignment != null;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottomInset),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.existing == null ? 'Add Assignment' : 'Edit Assignment',
+                isEditing ? 'Edit Assignment' : 'New Assignment',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<int>(
-                initialValue: _courseId,
-                decoration: const InputDecoration(
-                  labelText: 'Course',
-                  border: OutlineInputBorder(),
-                ),
-                items: _courses
-                    .where((course) => course.id != null)
+                initialValue: _selectedCourseId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Course'),
+                items: widget.courses
                     .map(
-                      (course) => DropdownMenuItem(
-                        value: course.id,
-                        child: Text('${course.code} - ${course.name}'),
+                      (c) => DropdownMenuItem<int>(
+                        value: c.id,
+                        child: Text(
+                          '${c.code} — ${c.name}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     )
                     .toList(),
-                validator: (_) =>
-                    _courses.isEmpty ? 'Add a course first.' : null,
-                onChanged: (value) => setState(() => _courseId = value),
+                onChanged: (value) {
+                  if (value != null) {
+                    setState(() => _selectedCourseId = value);
+                  }
+                },
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: _titleController,
+                textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(
-                  labelText: 'Title',
-                  border: OutlineInputBorder(),
+                  labelText: 'Assignment Title',
+                  hintText: 'e.g. Binary Search Tree Lab',
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Title is required.'
-                    : null,
+                validator: (value) {
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Title is required';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: 12),
               TextFormField(
-                controller: _descriptionController,
+                controller: _descController,
                 maxLines: 3,
+                textCapitalization: TextCapitalization.sentences,
                 decoration: const InputDecoration(
-                  labelText: 'Description',
-                  border: OutlineInputBorder(),
+                  labelText: 'Description (Optional)',
+                  hintText: 'Instructions or submission notes',
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Description is required.'
-                    : null,
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final date = await showDatePicker(
-                    context: context,
-                    initialDate: _dueDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2100),
-                  );
-                  if (date != null) setState(() => _dueDate = date);
-                },
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(
-                  'Due: ${DateFormat('d MMM yyyy').format(_dueDate)}',
+              InkWell(
+                onTap: _pickDueDate,
+                borderRadius: BorderRadius.circular(12),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Submission Deadline',
+                    prefixIcon: Icon(Icons.event_outlined, size: 18),
+                  ),
+                  child: Text(DateFormat.yMMMEd().format(_dueDate)),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
               FilledButton(
-                onPressed: _isSaving ? null : _save,
-                child: Text(_isSaving ? 'Saving...' : 'Save Assignment'),
+                onPressed: _isSubmitting ? null : _submit,
+                child: Text(
+                  _isSubmitting
+                      ? 'Saving...'
+                      : (isEditing ? 'Update Assignment' : 'Save Assignment'),
+                ),
               ),
             ],
           ),

@@ -8,6 +8,8 @@ import '../core/database/database_helper.dart';
 import '../core/database/database_schema.dart';
 import '../models/semester_result.dart';
 
+/// Handles GPA/CGPA calculations, grade-scale persistence and SQLite
+/// persistence of semester results.
 class GpaService {
   GpaService({DatabaseHelper? dbHelper, Map<String, double>? gradeScale})
     : _dbHelper = dbHelper ?? DatabaseHelper.instance,
@@ -18,6 +20,7 @@ class GpaService {
   final DatabaseHelper _dbHelper;
   final Map<String, double> gradeScale;
 
+  /// Pure formula: `Sum(Credit Hours * Grade Points) / Sum(Credit Hours)`.
   static double calculateSemesterGpa(Iterable<CourseGradeEntry> entries) {
     var credits = 0.0;
     var qualityPoints = 0.0;
@@ -35,6 +38,7 @@ class GpaService {
     return qualityPoints / credits;
   }
 
+  /// Pure formula: `Sum(Semester Quality Points) / Sum(Semester Credit Hours)`.
   static double calculateCumulativeCgpa(Iterable<SemesterResult> semesters) {
     var credits = 0.0;
     var qualityPoints = 0.0;
@@ -89,7 +93,7 @@ class GpaService {
       final db = await _dbHelper.database;
       final rows = await db.query(
         DatabaseSchema.tableSemesterResults,
-        orderBy: 'updated_at ASC',
+        orderBy: 'id ASC',
       );
       return rows.map(SemesterResult.fromMap).toList();
     } catch (e) {
@@ -98,24 +102,26 @@ class GpaService {
   }
 
   Future<SemesterResult> saveSemesterResult({
+    int? existingId,
     required String semesterName,
     required double gpa,
     required double creditHours,
   }) async {
-    final normalizedName = semesterName.trim();
-    if (normalizedName.isEmpty) {
+    final trimmedName = semesterName.trim();
+    if (trimmedName.isEmpty) {
       throw AppDatabaseException('Semester name is required.');
     }
     if (creditHours <= 0) {
-      throw AppDatabaseException('Credit hours must be greater than zero.');
+      throw AppDatabaseException('Credit hours must be greater than 0.');
     }
     if (gpa < 0) {
       throw AppDatabaseException('GPA cannot be negative.');
     }
 
     final qualityPoints = gpa * creditHours;
-    final result = SemesterResult(
-      semesterName: normalizedName,
+    final record = SemesterResult(
+      id: existingId,
+      semesterName: trimmedName,
       gpa: gpa,
       creditHours: creditHours,
       qualityPoints: qualityPoints,
@@ -124,33 +130,49 @@ class GpaService {
 
     try {
       final db = await _dbHelper.database;
+      if (existingId != null) {
+        final count = await db.update(
+          DatabaseSchema.tableSemesterResults,
+          record.toMap(),
+          where: 'id = ?',
+          whereArgs: [existingId],
+        );
+        if (count == 0) {
+          throw AppDatabaseException('Semester record not found.');
+        }
+        return record;
+      }
+
+      // Upsert smoothly if the same semester name is saved from the calculator.
       final existing = await db.query(
         DatabaseSchema.tableSemesterResults,
         columns: ['id'],
-        where: 'semester_name = ?',
-        whereArgs: [normalizedName],
+        where: 'LOWER(semester_name) = LOWER(?)',
+        whereArgs: [trimmedName],
         limit: 1,
       );
-      if (existing.isEmpty) {
-        final id = await db.insert(
+
+      if (existing.isNotEmpty) {
+        final id = existing.first['id'] as int;
+        final updated = record.copyWith(id: id);
+        await db.update(
           DatabaseSchema.tableSemesterResults,
-          result.toMap(),
+          updated.toMap(),
+          where: 'id = ?',
+          whereArgs: [id],
         );
-        return result.copyWith(id: id);
+        return updated;
       }
 
-      final id = existing.first['id'] as int;
-      await db.update(
+      final id = await db.insert(
         DatabaseSchema.tableSemesterResults,
-        result.copyWith(id: id).toMap(),
-        where: 'id = ?',
-        whereArgs: [id],
+        record.toMap(),
       );
-      return result.copyWith(id: id);
+      return record.copyWith(id: id);
     } on DatabaseException catch (e) {
       if (e.isUniqueConstraintError()) {
         throw AppDatabaseException(
-          'A result for $normalizedName already exists.',
+          'A record for "$trimmedName" already exists.',
           e,
         );
       }
@@ -161,16 +183,16 @@ class GpaService {
     }
   }
 
-  Future<void> deleteSemesterResult(int semesterResultId) async {
+  Future<void> deleteSemesterResult(int id) async {
     try {
       final db = await _dbHelper.database;
       final count = await db.delete(
         DatabaseSchema.tableSemesterResults,
         where: 'id = ?',
-        whereArgs: [semesterResultId],
+        whereArgs: [id],
       );
       if (count == 0) {
-        throw AppDatabaseException('Semester record was not found.');
+        throw AppDatabaseException('Semester record not found.');
       }
     } catch (e) {
       if (e is AppDatabaseException) rethrow;

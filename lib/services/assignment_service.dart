@@ -4,6 +4,7 @@ import '../core/database/database_helper.dart';
 import '../core/database/database_schema.dart';
 import '../models/assignment.dart';
 
+/// Handles SQLite CRUD, filtering and completion status updates for assignments.
 class AssignmentService {
   AssignmentService({DatabaseHelper? dbHelper})
     : _dbHelper = dbHelper ?? DatabaseHelper.instance;
@@ -17,7 +18,7 @@ class AssignmentService {
         SELECT a.*, c.name AS course_name, c.code AS course_code
         FROM ${DatabaseSchema.tableAssignments} a
         INNER JOIN ${DatabaseSchema.tableCourses} c ON c.id = a.course_id
-        ORDER BY a.is_completed ASC, a.due_date ASC
+        ORDER BY a.is_completed ASC, a.due_date ASC, a.id DESC
       ''');
       return rows.map(Assignment.fromMap).toList();
     } catch (e) {
@@ -37,16 +38,13 @@ class AssignmentService {
     required String description,
     required DateTime dueDate,
   }) async {
-    final normalizedTitle = title.trim();
-    final normalizedDescription = description.trim();
+    final trimmedTitle = title.trim();
+    final trimmedDesc = description.trim();
     if (courseId <= 0) {
       throw AppDatabaseException('Please select a course.');
     }
-    if (normalizedTitle.isEmpty) {
+    if (trimmedTitle.isEmpty) {
       throw AppDatabaseException('Assignment title is required.');
-    }
-    if (normalizedDescription.isEmpty) {
-      throw AppDatabaseException('Assignment description is required.');
     }
 
     try {
@@ -64,8 +62,8 @@ class AssignmentService {
 
       final assignment = Assignment(
         courseId: courseId,
-        title: normalizedTitle,
-        description: normalizedDescription,
+        title: trimmedTitle,
+        description: trimmedDesc,
         dueDate: DateTime(dueDate.year, dueDate.month, dueDate.day),
         isCompleted: false,
         createdAt: DateTime.now(),
@@ -96,24 +94,22 @@ class AssignmentService {
     if (existing.id == null) {
       throw AppDatabaseException('Cannot update an unsaved assignment.');
     }
-    if (existing.title.trim().isEmpty) {
+    final trimmedTitle = existing.title.trim();
+    if (trimmedTitle.isEmpty) {
       throw AppDatabaseException('Assignment title is required.');
     }
-    if (existing.description.trim().isEmpty) {
-      throw AppDatabaseException('Assignment description is required.');
-    }
 
-    final updated = existing.copyWith(
-      title: existing.title.trim(),
-      description: existing.description.trim(),
-      dueDate: DateTime(
-        existing.dueDate.year,
-        existing.dueDate.month,
-        existing.dueDate.day,
-      ),
-    );
     try {
       final db = await _dbHelper.database;
+      final updated = existing.copyWith(
+        title: trimmedTitle,
+        description: existing.description.trim(),
+        dueDate: DateTime(
+          existing.dueDate.year,
+          existing.dueDate.month,
+          existing.dueDate.day,
+        ),
+      );
       final count = await db.update(
         DatabaseSchema.tableAssignments,
         updated.toMap(),
@@ -121,13 +117,43 @@ class AssignmentService {
         whereArgs: [updated.id],
       );
       if (count == 0) {
-        throw AppDatabaseException('Assignment record was not found.');
+        throw AppDatabaseException('Assignment record not found.');
       }
       return updated;
     } catch (e) {
       if (e is AppDatabaseException) rethrow;
       throw AppDatabaseException('Failed to update assignment.', e);
     }
+  }
+
+  Future<void> toggleCompletion(int assignmentId, bool isCompleted) async {
+    try {
+      final db = await _dbHelper.database;
+      final count = await db.update(
+        DatabaseSchema.tableAssignments,
+        {'is_completed': isCompleted ? 1 : 0},
+        where: 'id = ?',
+        whereArgs: [assignmentId],
+      );
+      if (count == 0) {
+        throw AppDatabaseException('Assignment record not found.');
+      }
+    } catch (e) {
+      if (e is AppDatabaseException) rethrow;
+      throw AppDatabaseException('Failed to update assignment status.', e);
+    }
+  }
+
+  /// Convenience wrapper that also returns the updated in-memory record.
+  Future<Assignment> setCompleted({
+    required Assignment assignment,
+    required bool isCompleted,
+  }) async {
+    if (assignment.id == null) {
+      throw AppDatabaseException('Cannot update an unsaved assignment.');
+    }
+    await toggleCompletion(assignment.id!, isCompleted);
+    return assignment.copyWith(isCompleted: isCompleted);
   }
 
   Future<void> deleteAssignment(int assignmentId) async {
@@ -139,36 +165,11 @@ class AssignmentService {
         whereArgs: [assignmentId],
       );
       if (count == 0) {
-        throw AppDatabaseException('Assignment record was not found.');
+        throw AppDatabaseException('Assignment record not found.');
       }
     } catch (e) {
       if (e is AppDatabaseException) rethrow;
       throw AppDatabaseException('Failed to delete assignment.', e);
-    }
-  }
-
-  Future<Assignment> setCompleted({
-    required Assignment assignment,
-    required bool isCompleted,
-  }) async {
-    if (assignment.id == null) {
-      throw AppDatabaseException('Cannot update an unsaved assignment.');
-    }
-    try {
-      final db = await _dbHelper.database;
-      final count = await db.update(
-        DatabaseSchema.tableAssignments,
-        {'is_completed': isCompleted ? 1 : 0},
-        where: 'id = ?',
-        whereArgs: [assignment.id],
-      );
-      if (count == 0) {
-        throw AppDatabaseException('Assignment record was not found.');
-      }
-      return assignment.copyWith(isCompleted: isCompleted);
-    } catch (e) {
-      if (e is AppDatabaseException) rethrow;
-      throw AppDatabaseException('Failed to update assignment status.', e);
     }
   }
 }

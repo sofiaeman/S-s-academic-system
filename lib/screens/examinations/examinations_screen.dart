@@ -8,6 +8,7 @@ import '../../models/examination.dart';
 import '../../services/course_service.dart';
 import '../../services/examination_service.dart';
 
+/// Examination Management screen: schedules, upcoming tests, and obtained marks.
 class ExaminationsScreen extends StatefulWidget {
   const ExaminationsScreen({super.key, this.onDataChanged});
 
@@ -18,27 +19,34 @@ class ExaminationsScreen extends StatefulWidget {
 }
 
 class _ExaminationsScreenState extends State<ExaminationsScreen> {
-  final _service = ExaminationService();
-  List<Examination> _examinations = const [];
+  final _examService = ExaminationService();
+  final _courseService = CourseService();
+
+  List<Examination> _exams = const [];
+  List<Course> _courses = const [];
   bool _isLoading = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _loadData();
   }
 
-  Future<void> _load() async {
+  Future<void> _loadData() async {
     setState(() {
       _isLoading = true;
       _error = null;
     });
     try {
-      final exams = await _service.getAllExaminations();
+      final results = await Future.wait([
+        _examService.getAllExaminations(),
+        _courseService.getAllCourses(),
+      ]);
       if (!mounted) return;
       setState(() {
-        _examinations = exams;
+        _exams = results[0] as List<Examination>;
+        _courses = results[1] as List<Course>;
         _isLoading = false;
       });
     } catch (e) {
@@ -51,30 +59,43 @@ class _ExaminationsScreenState extends State<ExaminationsScreen> {
   }
 
   Future<void> _openForm([Examination? existing]) async {
+    if (_courses.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please register a course before adding examinations.'),
+        ),
+      );
+      return;
+    }
+
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) => _ExaminationForm(
-        service: _service,
-        courseService: CourseService(),
-        existing: existing,
+      builder: (_) => _ExaminationFormSheet(
+        examService: _examService,
+        courses: _courses,
+        existingExam: existing,
       ),
     );
-    if (saved == true) await _load();
-    if (saved == true) widget.onDataChanged?.call();
+    if (saved == true) {
+      await _loadData();
+      widget.onDataChanged?.call();
+    }
   }
 
-  Future<void> _delete(Examination examination) async {
+  Future<void> _deleteExam(Examination exam) async {
+    if (exam.id == null) return;
     final confirmed = await showConfirmDialog(
       context: context,
       title: 'Delete Examination',
-      message: 'Delete "${examination.title}"?',
+      message: 'Remove "${exam.title}" (${exam.courseCode ?? 'Course'})?',
     );
     if (!confirmed) return;
+
     try {
-      await _service.deleteExamination(examination.id!);
-      await _load();
+      await _examService.deleteExamination(exam.id!);
+      await _loadData();
       widget.onDataChanged?.call();
     } catch (e) {
       if (!mounted) return;
@@ -89,142 +110,273 @@ class _ExaminationsScreenState extends State<ExaminationsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final upcoming = _examinations.where((item) => item.isUpcoming()).toList();
-    final history = _examinations.where((item) => !item.isUpcoming()).toList();
     return Scaffold(
       appBar: AppBar(title: const Text('Examinations')),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-          ? EmptyStateView(
-              icon: Icons.error_outline_rounded,
-              title: 'Unable to Load Examinations',
-              message: _error!,
-              actionLabel: 'Retry',
-              onAction: _load,
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                children: [
-                  SectionHeader(title: 'Upcoming (${upcoming.length})'),
-                  const SizedBox(height: 8),
-                  if (upcoming.isEmpty)
-                    const AppCard(
-                      child: Text('No upcoming examinations scheduled.'),
-                    )
-                  else
-                    ...upcoming.map(_buildCard),
-                  const SizedBox(height: 18),
-                  SectionHeader(title: 'History (${history.length})'),
-                  const SizedBox(height: 8),
-                  if (history.isEmpty)
-                    const AppCard(child: Text('No examination history yet.'))
-                  else
-                    ...history.map(_buildCard),
-                ],
-              ),
-            ),
+      body: _buildBody(),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openForm(),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Examination'),
+        label: const Text('Add Exam'),
       ),
     );
   }
 
-  Widget _buildCard(Examination examination) {
-    final isUpcoming = examination.isUpcoming();
-    final accent = isUpcoming ? AppTheme.primaryColor : AppTheme.textSecondary;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: AppCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+  Widget _buildBody() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_error != null) {
+      return EmptyStateView(
+        icon: Icons.error_outline_rounded,
+        title: 'Unable to Load Examinations',
+        message: _error!,
+        actionLabel: 'Retry',
+        onAction: _loadData,
+      );
+    }
+    if (_courses.isEmpty) {
+      return const EmptyStateView(
+        icon: Icons.event_note_outlined,
+        title: 'No Courses Available',
+        message: 'Add courses in the Courses tab first to schedule examinations and record marks.',
+      );
+    }
+    if (_exams.isEmpty) {
+      return EmptyStateView(
+        icon: Icons.event_note_outlined,
+        title: 'No Examinations Scheduled',
+        message: 'Add upcoming midterms, finals, or quizzes and record obtained marks once graded.',
+        actionLabel: 'Schedule Exam',
+        onAction: () => _openForm(),
+      );
+    }
+
+    final upcoming = _exams.where((e) => e.isUpcoming()).toList();
+    final past = _exams.where((e) => !e.isUpcoming()).toList();
+
+    return RefreshIndicator(
+      onRefresh: _loadData,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: StatSummaryCard(
+                  title: 'Upcoming Exams',
+                  value: '${upcoming.length}',
+                  icon: Icons.upcoming_outlined,
+                  accentColor: AppTheme.infoColor,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: StatSummaryCard(
+                  title: 'Graded',
+                  value: '${_exams.where((e) => e.isGraded).length}',
+                  icon: Icons.grading_rounded,
+                  accentColor: AppTheme.successColor,
+                ),
+              ),
+            ],
+          ),
+          if (upcoming.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const SectionHeader(title: 'Upcoming Examinations'),
+            const SizedBox(height: 10),
+            for (final exam in upcoming) ...[
+              _ExaminationCard(
+                exam: exam,
+                onEdit: () => _openForm(exam),
+                onDelete: () => _deleteExam(exam),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+          if (past.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            const SectionHeader(title: 'Past & Completed'),
+            const SizedBox(height: 10),
+            for (final exam in past) ...[
+              _ExaminationCard(
+                exam: exam,
+                onEdit: () => _openForm(exam),
+                onDelete: () => _deleteExam(exam),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ExaminationCard extends StatelessWidget {
+  const _ExaminationCard({
+    required this.exam,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final Examination exam;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  String _formatMark(double value) {
+    return value == value.roundToDouble()
+        ? value.toInt().toString()
+        : value.toStringAsFixed(1);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final upcoming = exam.isUpcoming();
+    final pct = exam.percentage;
+
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: (upcoming ? AppTheme.infoColor : AppTheme.primaryColor)
+                  .withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
               children: [
-                Expanded(
-                  child: Text(
-                    examination.title,
-                    style: Theme.of(context).textTheme.titleMedium,
+                Text(
+                  DateFormat('MMM').format(exam.examDate).toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: upcoming
+                        ? AppTheme.infoColor
+                        : AppTheme.primaryColor,
                   ),
                 ),
-                PopupMenuButton<String>(
-                  onSelected: (value) {
-                    if (value == 'edit') _openForm(examination);
-                    if (value == 'delete') _delete(examination);
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('Edit')),
-                    PopupMenuItem(value: 'delete', child: Text('Delete')),
+                Text(
+                  DateFormat('dd').format(exam.examDate),
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                    color: upcoming
+                        ? AppTheme.infoColor
+                        : AppTheme.primaryColor,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  exam.title,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${exam.courseCode ?? ''} • ${exam.courseName ?? ''}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    StatusBadge(
+                      label: 'Max ${_formatMark(exam.maxMarks)}',
+                      color: AppTheme.textSecondary,
+                    ),
+                    if (exam.isGraded)
+                      StatusBadge(
+                        label:
+                            'Scored ${_formatMark(exam.obtainedMarks!)}/${_formatMark(exam.maxMarks)} (${pct!.toStringAsFixed(0)}%)',
+                        color: AppTheme.successColor,
+                      )
+                    else
+                      StatusBadge(
+                        label: upcoming ? 'Scheduled' : 'Marks Pending',
+                        color: upcoming
+                            ? AppTheme.infoColor
+                            : AppTheme.warningColor,
+                      ),
                   ],
                 ),
               ],
             ),
-            Text(
-              '${examination.courseCode ?? ''} ${examination.courseName ?? ''}'
-                  .trim(),
-              style: const TextStyle(color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Date: ${DateFormat('d MMM yyyy').format(examination.examDate)}',
-              style: TextStyle(color: accent, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 6),
-            Text('Maximum marks: ${examination.maxMarks.toStringAsFixed(0)}'),
-            if (examination.obtainedMarks != null)
-              Text(
-                'Obtained: ${examination.obtainedMarks!.toStringAsFixed(1)} '
-                '(${examination.percentage!.toStringAsFixed(1)}%)',
+          ),
+          PopupMenuButton<String>(
+            onSelected: (action) {
+              if (action == 'edit') {
+                onEdit();
+              } else if (action == 'delete') {
+                onDelete();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edit / Marks')),
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(
+                  'Delete',
+                  style: TextStyle(color: AppTheme.dangerColor),
+                ),
               ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
-class _ExaminationForm extends StatefulWidget {
-  const _ExaminationForm({
-    required this.service,
-    required this.courseService,
-    this.existing,
+class _ExaminationFormSheet extends StatefulWidget {
+  const _ExaminationFormSheet({
+    required this.examService,
+    required this.courses,
+    this.existingExam,
   });
 
-  final ExaminationService service;
-  final CourseService courseService;
-  final Examination? existing;
+  final ExaminationService examService;
+  final List<Course> courses;
+  final Examination? existingExam;
 
   @override
-  State<_ExaminationForm> createState() => _ExaminationFormState();
+  State<_ExaminationFormSheet> createState() => _ExaminationFormSheetState();
 }
 
-class _ExaminationFormState extends State<_ExaminationForm> {
+class _ExaminationFormSheetState extends State<_ExaminationFormSheet> {
   final _formKey = GlobalKey<FormState>();
-  final _titleController = TextEditingController();
-  final _maxMarksController = TextEditingController();
-  final _obtainedMarksController = TextEditingController();
-  List<Course> _courses = const [];
-  int? _courseId;
-  DateTime _examDate = DateTime.now();
-  bool _isSaving = false;
+  late final TextEditingController _titleController;
+  late final TextEditingController _maxMarksController;
+  late final TextEditingController _obtainedMarksController;
+  late int _selectedCourseId;
+  late DateTime _examDate;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
-    if (widget.existing != null) {
-      final exam = widget.existing!;
-      _titleController.text = exam.title;
-      _maxMarksController.text = exam.maxMarks.toStringAsFixed(0);
-      _obtainedMarksController.text =
-          exam.obtainedMarks?.toStringAsFixed(1) ?? '';
-      _courseId = exam.courseId;
-      _examDate = exam.examDate;
-    }
-    _loadCourses();
+    final existing = widget.existingExam;
+    _titleController = TextEditingController(text: existing?.title ?? '');
+    _maxMarksController = TextEditingController(
+      text: existing != null ? existing.maxMarks.toString() : '100',
+    );
+    _obtainedMarksController = TextEditingController(
+      text: existing?.obtainedMarks?.toString() ?? '',
+    );
+    _selectedCourseId = existing?.courseId ?? widget.courses.first.id!;
+    _examDate =
+        existing?.examDate ?? DateTime.now().add(const Duration(days: 7));
   }
 
   @override
@@ -235,40 +387,47 @@ class _ExaminationFormState extends State<_ExaminationForm> {
     super.dispose();
   }
 
-  Future<void> _loadCourses() async {
-    final courses = await widget.courseService.getAllCourses();
-    if (!mounted) return;
-    setState(() {
-      _courses = courses;
-      if (_courseId == null && courses.isNotEmpty) _courseId = courses.first.id;
-    });
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _examDate,
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 3),
+    );
+    if (picked != null && mounted) {
+      setState(() => _examDate = picked);
+    }
   }
 
-  Future<void> _save() async {
+  Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final maxMarks = double.parse(_maxMarksController.text);
-    final obtained = _obtainedMarksController.text.trim().isEmpty
+
+    final maxMarks = double.parse(_maxMarksController.text.trim());
+    final obtainedRaw = _obtainedMarksController.text.trim();
+    final obtainedMarks = obtainedRaw.isEmpty
         ? null
-        : double.tryParse(_obtainedMarksController.text);
-    setState(() => _isSaving = true);
+        : double.parse(obtainedRaw);
+
+    setState(() => _isSubmitting = true);
     try {
-      if (widget.existing == null) {
-        await widget.service.addExamination(
-          courseId: _courseId!,
+      if (widget.existingExam == null) {
+        await widget.examService.addExamination(
+          courseId: _selectedCourseId,
           title: _titleController.text,
           examDate: _examDate,
           maxMarks: maxMarks,
-          obtainedMarks: obtained,
+          obtainedMarks: obtainedMarks,
         );
       } else {
-        await widget.service.updateExamination(
-          widget.existing!.copyWith(
-            courseId: _courseId!,
+        await widget.examService.updateExamination(
+          widget.existingExam!.copyWith(
+            courseId: _selectedCourseId,
             title: _titleController.text,
             examDate: _examDate,
             maxMarks: maxMarks,
-            obtainedMarks: obtained,
-            clearObtainedMarks: obtained == null,
+            obtainedMarks: obtainedMarks,
+            clearObtainedMarks: obtainedMarks == null,
           ),
         );
       }
@@ -276,124 +435,139 @@ class _ExaminationFormState extends State<_ExaminationForm> {
       Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
+      setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString()),
           backgroundColor: AppTheme.dangerColor,
         ),
       );
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isEditing = widget.existingExam != null;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        MediaQuery.viewInsetsOf(context).bottom + 16,
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 20 + bottomInset),
+      child: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.existing == null
-                    ? 'Add Examination'
-                    : 'Edit Examination',
+                isEditing ? 'Edit Examination' : 'Schedule Examination',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<int>(
-                initialValue: _courseId,
-                decoration: const InputDecoration(
-                  labelText: 'Course',
-                  border: OutlineInputBorder(),
-                ),
-                items: _courses
-                    .where((course) => course.id != null)
+                initialValue: _selectedCourseId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Course'),
+                items: widget.courses
                     .map(
-                      (course) => DropdownMenuItem(
-                        value: course.id,
-                        child: Text('${course.code} - ${course.name}'),
+                      (c) => DropdownMenuItem<int>(
+                        value: c.id,
+                        child: Text(
+                          '${c.code} — ${c.name}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     )
                     .toList(),
-                validator: (_) =>
-                    _courses.isEmpty ? 'Add a course first.' : null,
-                onChanged: (value) => setState(() => _courseId = value),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _titleController,
-                decoration: const InputDecoration(
-                  labelText: 'Examination name',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Name is required.'
-                    : null,
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _maxMarksController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Maximum marks',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) {
-                  final marks = double.tryParse(value ?? '');
-                  return marks == null || marks <= 0
-                      ? 'Enter maximum marks greater than zero.'
-                      : null;
+                onChanged: (value) {
+                  if (value != null) setState(() => _selectedCourseId = value);
                 },
               ),
               const SizedBox(height: 12),
               TextFormField(
-                controller: _obtainedMarksController,
-                keyboardType: TextInputType.number,
+                controller: _titleController,
+                textCapitalization: TextCapitalization.words,
                 decoration: const InputDecoration(
-                  labelText: 'Obtained marks (optional)',
-                  border: OutlineInputBorder(),
+                  labelText: 'Exam Title',
+                  hintText: 'e.g. Midterm Exam',
                 ),
                 validator: (value) {
-                  if (value == null || value.trim().isEmpty) return null;
-                  final obtained = double.tryParse(value);
-                  final max = double.tryParse(_maxMarksController.text);
-                  if (obtained == null) return 'Enter a valid number.';
-                  if (obtained < 0 || max == null || obtained > max) {
-                    return 'Marks must be within 0 and maximum marks.';
+                  if (value == null || value.trim().isEmpty) {
+                    return 'Exam title is required';
                   }
                   return null;
                 },
               ),
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () async {
-                  final date = await showDatePicker(
-                    context: context,
-                    initialDate: _examDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime(2100),
-                  );
-                  if (date != null) setState(() => _examDate = date);
-                },
-                icon: const Icon(Icons.calendar_today_outlined),
-                label: Text(
-                  'Exam date: ${DateFormat('d MMM yyyy').format(_examDate)}',
+              InkWell(
+                onTap: _pickDate,
+                borderRadius: BorderRadius.circular(12),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Examination Date',
+                    prefixIcon: Icon(Icons.event_outlined, size: 18),
+                  ),
+                  child: Text(DateFormat.yMMMEd().format(_examDate)),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextFormField(
+                      controller: _maxMarksController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Maximum Marks',
+                      ),
+                      validator: (value) {
+                        final parsed = double.tryParse(value?.trim() ?? '');
+                        if (parsed == null || parsed <= 0) {
+                          return 'Must be > 0';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _obtainedMarksController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(
+                        labelText: 'Obtained (Optional)',
+                      ),
+                      validator: (value) {
+                        final raw = value?.trim() ?? '';
+                        if (raw.isEmpty) return null;
+                        final obtained = double.tryParse(raw);
+                        final maxMarks = double.tryParse(
+                          _maxMarksController.text.trim(),
+                        );
+                        if (obtained == null || obtained < 0) {
+                          return 'Invalid marks';
+                        }
+                        if (maxMarks != null && obtained > maxMarks) {
+                          return 'Exceeds max ($maxMarks)';
+                        }
+                        return null;
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
               FilledButton(
-                onPressed: _isSaving ? null : _save,
-                child: Text(_isSaving ? 'Saving...' : 'Save Examination'),
+                onPressed: _isSubmitting ? null : _submit,
+                child: Text(
+                  _isSubmitting
+                      ? 'Saving...'
+                      : (isEditing ? 'Update Exam' : 'Save Exam'),
+                ),
               ),
             ],
           ),
