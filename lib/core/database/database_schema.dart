@@ -8,6 +8,9 @@ class DatabaseSchema {
   static const String tableAssignments = 'assignments';
   static const String tableExaminations = 'examinations';
   static const String tableSemesterResults = 'semester_results';
+  static const String tableStudySessions = 'study_sessions';
+  static const String tableStudyNotes = 'study_notes';
+  static const String tableStudyGoals = 'study_goals';
 
   static const List<String> createTableStatements = [
     '''
@@ -76,11 +79,50 @@ class DatabaseSchema {
       updated_at TEXT NOT NULL
     )
     ''',
+    '''
+    CREATE TABLE $tableStudySessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 1 AND 7),
+      start_minutes INTEGER NOT NULL CHECK (start_minutes >= 0 AND start_minutes < 1440),
+      end_minutes INTEGER NOT NULL CHECK (end_minutes > 0 AND end_minutes <= 1440),
+      location TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (course_id) REFERENCES $tableCourses(id) ON DELETE CASCADE,
+      CHECK (start_minutes < end_minutes)
+    )
+    ''',
+    '''
+    CREATE TABLE $tableStudyNotes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (course_id) REFERENCES $tableCourses(id) ON DELETE CASCADE
+    )
+    ''',
+    '''
+    CREATE TABLE $tableStudyGoals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      target_date TEXT NOT NULL,
+      is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (course_id) REFERENCES $tableCourses(id) ON DELETE CASCADE
+    )
+    ''',
   ];
 
   static const List<String> createIndexStatements = [
     'CREATE INDEX idx_attendance_course_date ON $tableAttendance(course_id, date)',
     'CREATE INDEX idx_assignments_due_date ON $tableAssignments(due_date)',
     'CREATE INDEX idx_examinations_date ON $tableExaminations(exam_date)',
+    'CREATE INDEX idx_study_sessions_course_day ON $tableStudySessions(course_id, day_of_week)',
+    'CREATE INDEX idx_study_notes_course_updated ON $tableStudyNotes(course_id, updated_at)',
+    'CREATE INDEX idx_study_goals_date ON $tableStudyGoals(target_date)',
   ];
 }

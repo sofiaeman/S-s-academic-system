@@ -124,3 +124,42 @@ Run module tests with:
 ```bash
 flutter test test/partner_modules_test.dart
 ```
+
+## Study Management Features
+
+The app includes four offline study-management modules under the **Study Tools** navigation destination:
+
+1. **Weekly Study Planner** - Add, edit, and delete study sessions for all seven days. Sessions use the existing course list as the shared subject source and prevent same-day overlaps. Adjacent sessions are allowed.
+2. **Subject-wise Notes** - Create, edit, delete, and search notes within each course subject. Notes are stored separately by `course_id`, so notes from one subject never appear in another subject.
+3. **Daily Study Goals** - Set goals for a subject and date, mark goals complete or incomplete, and view daily progress, current streak, and longest streak.
+4. **Target CGPA Prediction** - Enter current CGPA, completed credits, target CGPA, and upcoming course credits. The module calculates the required semester GPA, detects unreachable targets, and shows calculated grade combinations.
+
+### Shared Subjects
+
+The existing `courses` table is the single subject source for the timetable, notes, goals, and CGPA prediction screens. Deleting a course safely removes linked study records through `ON DELETE CASCADE`.
+
+### Local Persistence
+
+Study data is persisted in SQLite in the existing `ss_academic.db` database. Database version 2 adds:
+
+- `study_sessions` - Timetable sessions linked to courses.
+- `study_notes` - Subject-specific notes linked to courses.
+- `study_goals` - Date-based study goals linked to courses.
+
+The central schema is in `lib/core/database/database_schema.dart`, and migrations are handled by `lib/core/database/database_helper.dart`.
+
+### CGPA Calculation
+
+Required semester GPA:
+
+`requiredGPA = (targetCGPA × (completedCredits + nextCredits) - currentCGPA × completedCredits) / nextCredits`
+
+The weighted semester GPA is calculated from each subject's credit hours and grade points. The exact editable grade-point list is maintained in `lib/core/constants/grade_points.dart`.
+
+### Timetable Overlap Logic
+
+A session conflicts with another session only when both occur on the same day and:
+
+`newStart < existingEnd && newEnd > existingStart`
+
+The overlap function is implemented separately in `StudyPlannerService` and covered by unit tests.
