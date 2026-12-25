@@ -4,6 +4,7 @@ import '../assignments/assignments_screen.dart';
 import '../attendance/attendance_screen.dart';
 import '../courses/courses_screen.dart';
 import '../dashboard/dashboard_screen.dart';
+import '../study_tools/study_tools_screen.dart';
 
 /// Root navigation shell with the 4 primary bottom navigation destinations
 /// defined in PRD.md: Dashboard, Courses, Attendance, and Assignments.
@@ -53,6 +54,7 @@ class _AppShellState extends State<AppShell> {
         refreshSignal: _refreshSignal,
         onDataChanged: _notifyDataChanged,
       ),
+      const StudyToolsScreen(),
     ];
 
     return Scaffold(
@@ -80,6 +82,11 @@ class _AppShellState extends State<AppShell> {
             icon: Icon(Icons.assignment_outlined),
             selectedIcon: Icon(Icons.assignment_rounded),
             label: 'Assignments',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.school_outlined),
+            selectedIcon: Icon(Icons.school_rounded),
+            label: 'Study Tools',
           ),
         ],
       ),

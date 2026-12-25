@@ -8,7 +8,7 @@ class AppConstants {
 
   // SQLite configuration
   static const String databaseName = 'ss_academic.db';
-  static const int databaseVersion = 1;
+  static const int databaseVersion = 2;
 
   // SharedPreferences keys
   static const String prefAttendanceThreshold = 'attendance_threshold';

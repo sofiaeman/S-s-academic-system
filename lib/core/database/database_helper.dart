@@ -47,7 +47,53 @@ class DatabaseHelper {
         await _createSchema(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        // Future schema migrations go here incrementally by version.
+        if (oldVersion < 2) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS study_sessions (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              course_id INTEGER NOT NULL,
+              day_of_week INTEGER NOT NULL CHECK (day_of_week BETWEEN 1 AND 7),
+              start_minutes INTEGER NOT NULL CHECK (start_minutes >= 0 AND start_minutes < 1440),
+              end_minutes INTEGER NOT NULL CHECK (end_minutes > 0 AND end_minutes <= 1440),
+              location TEXT,
+              created_at TEXT NOT NULL,
+              FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+              CHECK (start_minutes < end_minutes)
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS study_notes (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              course_id INTEGER NOT NULL,
+              title TEXT NOT NULL,
+              content TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS study_goals (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              course_id INTEGER NOT NULL,
+              title TEXT NOT NULL,
+              target_date TEXT NOT NULL,
+              is_completed INTEGER NOT NULL DEFAULT 0 CHECK (is_completed IN (0, 1)),
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE
+            )
+          ''');
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_study_sessions_course_day ON study_sessions(course_id, day_of_week)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_study_notes_course_updated ON study_notes(course_id, updated_at)',
+          );
+          await db.execute(
+            'CREATE INDEX IF NOT EXISTS idx_study_goals_date ON study_goals(target_date)',
+          );
+        }
       },
     );
   }
