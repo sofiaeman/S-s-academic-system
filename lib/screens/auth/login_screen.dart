@@ -6,9 +6,10 @@ import '../../services/auth_service.dart';
 
 /// Login screen — the entry point when no user is signed in.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.onSignedIn});
+  const LoginScreen({super.key, this.onSignedIn, this.onCreateAccount});
 
   final VoidCallback? onSignedIn;
+  final VoidCallback? onCreateAccount;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -201,7 +202,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         padding: EdgeInsets.symmetric(horizontal: 12),
                         child: Text(
                           'New here?',
-                          style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: AppTheme.textSecondary,
+                          ),
                         ),
                       ),
                       const Expanded(child: Divider()),
@@ -209,7 +213,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 10),
                   OutlinedButton.icon(
-                    onPressed: _isLoggingIn ? null : () {},
+                    onPressed: _isLoggingIn ? null : widget.onCreateAccount,
                     icon: const Icon(Icons.person_add_rounded),
                     label: const Text('Create Account'),
                     style: OutlinedButton.styleFrom(

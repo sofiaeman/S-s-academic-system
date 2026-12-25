@@ -8,7 +8,9 @@ import '../dashboard/dashboard_screen.dart';
 /// Root navigation shell with the 4 primary bottom navigation destinations
 /// defined in PRD.md: Dashboard, Courses, Attendance, and Assignments.
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  const AppShell({super.key, this.onSignedOut});
+
+  final VoidCallback? onSignedOut;
 
   @override
   State<AppShell> createState() => _AppShellState();
