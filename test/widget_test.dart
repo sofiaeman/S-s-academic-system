@@ -6,7 +6,11 @@ void main() {
   testWidgets('AppShell renders primary navigation tabs and switches cleanly', (
     WidgetTester tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'auth_is_logged_in': true,
+      'auth_user_name': 'Test User',
+      'auth_user_email': 'test@example.com',
+    });
 
     await tester.pumpWidget(const SsAcademicApp());
     await tester.pumpAndSettle();
