@@ -17,11 +17,15 @@ class DashboardScreen extends StatefulWidget {
     required this.onNavigateToTab,
     required this.refreshSignal,
     required this.onDataChanged,
+    required this.themeMode,
+    required this.onThemeModeChanged,
   });
 
   final ValueChanged<int> onNavigateToTab;
   final ValueNotifier<int> refreshSignal;
   final VoidCallback onDataChanged;
+  final ThemeMode themeMode;
+  final Future<void> Function(ThemeMode mode) onThemeModeChanged;
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -81,6 +85,78 @@ class _DashboardScreenState extends State<DashboardScreen> {
     widget.onDataChanged();
   }
 
+  String _themeModeLabel(ThemeMode mode) {
+    return switch (mode) {
+      ThemeMode.dark => 'Dark',
+      ThemeMode.light => 'Light',
+      ThemeMode.system => 'System',
+    };
+  }
+
+  IconData _themeModeIcon(ThemeMode mode) {
+    return switch (mode) {
+      ThemeMode.dark => Icons.dark_mode_rounded,
+      ThemeMode.light => Icons.light_mode_rounded,
+      ThemeMode.system => Icons.brightness_auto_rounded,
+    };
+  }
+
+  Future<void> _showThemeModeSheet() async {
+    final selected = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final current = widget.themeMode;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Appearance',
+                  style: Theme.of(sheetContext).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  "Choose how S's Academic looks on this device.",
+                  style: Theme.of(sheetContext).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                for (final mode in ThemeMode.values)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(_themeModeIcon(mode)),
+                    title: Text(_themeModeLabel(mode)),
+                    subtitle: Text(switch (mode) {
+                      ThemeMode.dark => 'Use the dark theme',
+                      ThemeMode.light => 'Use the light theme',
+                      ThemeMode.system => 'Follow device setting',
+                    }),
+                    trailing: current == mode
+                        ? Icon(
+                            Icons.check_circle_rounded,
+                            color: Theme.of(sheetContext).colorScheme.primary,
+                          )
+                        : null,
+                    onTap: () => Navigator.of(sheetContext).pop(mode),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (selected == null || !mounted) return;
+    await widget.onThemeModeChanged(selected);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Theme set to ${_themeModeLabel(selected)}.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -96,6 +172,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Theme: ${_themeModeLabel(widget.themeMode)}',
+            icon: Icon(_themeModeIcon(widget.themeMode)),
+            onPressed: _showThemeModeSheet,
+          ),
           IconButton(
             tooltip: 'Student Profile',
             icon: const Icon(Icons.account_circle_outlined, size: 28),

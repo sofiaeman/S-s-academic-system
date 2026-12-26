@@ -6,13 +6,14 @@ import 'screens/auth/login_screen.dart';
 import 'screens/auth/signup_screen.dart';
 import 'screens/shell/app_shell.dart';
 import 'services/auth_service.dart';
+import 'services/theme_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const SsAcademicApp());
 }
 
-/// Root widget for S's – Student Academic Management System.
+/// Root widget for S's — Student Academic Management System.
 class SsAcademicApp extends StatefulWidget {
   const SsAcademicApp({super.key});
 
@@ -24,18 +25,23 @@ class _SsAcademicAppState extends State<SsAcademicApp> {
   bool _isLoggedIn = false;
   bool _isCheckingAuth = true;
   AuthMode _authMode = AuthMode.login;
+  ThemeMode _themeMode = ThemeMode.system;
 
   @override
   void initState() {
     super.initState();
-    _checkAuthStatus();
+    _loadStartupState();
   }
 
-  Future<void> _checkAuthStatus() async {
-    final loggedIn = await AuthService.instance.isLoggedIn();
+  Future<void> _loadStartupState() async {
+    final results = await Future.wait<dynamic>([
+      AuthService.instance.isLoggedIn(),
+      ThemeService.instance.loadThemeMode(),
+    ]);
     if (!mounted) return;
     setState(() {
-      _isLoggedIn = loggedIn;
+      _isLoggedIn = results[0] as bool;
+      _themeMode = results[1] as ThemeMode;
       _isCheckingAuth = false;
     });
   }
@@ -62,6 +68,12 @@ class _SsAcademicAppState extends State<SsAcademicApp> {
     setState(() => _authMode = AuthMode.login);
   }
 
+  Future<void> _onThemeModeChanged(ThemeMode mode) async {
+    if (mode == _themeMode) return;
+    setState(() => _themeMode = mode);
+    await ThemeService.instance.saveThemeMode(mode);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isCheckingAuth) {
@@ -69,6 +81,8 @@ class _SsAcademicAppState extends State<SsAcademicApp> {
         title: AppConstants.appName,
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: _themeMode,
         home: const Scaffold(body: Center(child: CircularProgressIndicator())),
       );
     }
@@ -77,8 +91,14 @@ class _SsAcademicAppState extends State<SsAcademicApp> {
       title: AppConstants.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode: _themeMode,
       home: _isLoggedIn
-          ? AppShell(onSignedOut: _onSignedOut)
+          ? AppShell(
+              onSignedOut: _onSignedOut,
+              themeMode: _themeMode,
+              onThemeModeChanged: _onThemeModeChanged,
+            )
           : _authMode == AuthMode.signup
           ? SignUpScreen(onSignIn: _showLogin)
           : LoginScreen(onSignedIn: _onSignedIn, onCreateAccount: _showSignUp),

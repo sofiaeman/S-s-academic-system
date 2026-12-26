@@ -9,9 +9,16 @@ import '../study_tools/study_tools_screen.dart';
 /// Root navigation shell with the 4 primary bottom navigation destinations
 /// defined in PRD.md: Dashboard, Courses, Attendance, and Assignments.
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, this.onSignedOut});
+  const AppShell({
+    super.key,
+    this.onSignedOut,
+    required this.themeMode,
+    required this.onThemeModeChanged,
+  });
 
   final VoidCallback? onSignedOut;
+  final ThemeMode themeMode;
+  final Future<void> Function(ThemeMode mode) onThemeModeChanged;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -43,6 +50,8 @@ class _AppShellState extends State<AppShell> {
         onNavigateToTab: _setTab,
         refreshSignal: _refreshSignal,
         onDataChanged: _notifyDataChanged,
+        themeMode: widget.themeMode,
+        onThemeModeChanged: widget.onThemeModeChanged,
       ),
       CoursesScreen(
         refreshSignal: _refreshSignal,
